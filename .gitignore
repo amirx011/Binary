@@ -1,0 +1,39 @@
+# --- data (never commit the 780MB CSV) ---
+data/raw/*
+!data/raw/.gitkeep
+data/interim/*
+!data/interim/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# --- trained artifacts ---
+models/*
+!models/.gitkeep
+reports/figures/*
+!reports/figures/.gitkeep
+
+# --- native / flutter build output ---
+ffi/build/
+**/.dart_tool/
+**/build/
+**/ephemeral/
+**/.gradle/
+**/.cxx/
+local.properties
+*.iml
+
+# --- packaged installers (dist/*.tar.gz, *.apk, *.exe, *.ipa) ---
+dist/
+
+# --- python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- os / editor ---
+.DS_Store
+.idea/
+.vscode/
