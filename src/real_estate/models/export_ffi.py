@@ -32,7 +32,9 @@ MAGIC = b"REMODL1\0"
 # v3: preprocessing statistics are stored as float64 so the C layer reproduces
 # scikit-learn transforms exactly enough for XGBoost's float32 split thresholds.
 # v3 also carries the derived ratio/flags features added for all-sale training.
-FORMAT_VERSION = 3
+# v4 adds the class tip band (20th..80th percentile of prices in each class)
+# right after the class mean, so the app can show a short typical range.
+FORMAT_VERSION = 4
 
 
 class Writer:
@@ -216,8 +218,13 @@ def export(force_path: Path | None = None) -> Path:
         writer.f64(value)
 
     for index in range(n_classes):
-        writer.f64(stats[index]["median"])
+        median = float(stats[index]["median"])
+        writer.f64(median)
         writer.f64(stats[index]["mean"])
+        # v4: central 60% band of the listings in this class, so the app can
+        # show a short "typical" range without changing the model or its bins.
+        writer.f64(float(stats[index].get("tip_low", median)))
+        writer.f64(float(stats[index].get("tip_high", median)))
         writer.text(labels_fa[index])
         writer.text(labels_en[index])
 

@@ -35,6 +35,10 @@ void main() {
     expect(en.estimatedPrice, closeTo(6422348614.58, 1));
     expect(fa.ranges.length, 4);
     expect(fa.currency, 'IRT');
+    // v4: the central 60% band of listings in the predicted bracket.
+    expect(fa.typicalLow, greaterThan(0));
+    expect(fa.typicalHigh, greaterThan(fa.typicalLow));
+
   });
 
   test('uses every optional field without changing the API', () {

@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RE_FORMAT_VERSION 3u
+#define RE_FORMAT_VERSION 4u
 #define RE_MAGIC "REMODL1"
 #define RE_NUMERIC_COUNT 21u
 #define RE_BOOL_COUNT 26u
@@ -114,6 +114,8 @@ struct re_model {
     double *base_score;
     double *class_median;
     double *class_mean;
+    double *class_tip_low;
+    double *class_tip_high;
     char **labels_fa;
     char **labels_en;
 
@@ -289,6 +291,8 @@ void re_model_free(re_model *model) {
     free(model->base_score);
     free(model->class_median);
     free(model->class_mean);
+    free(model->class_tip_low);
+    free(model->class_tip_high);
 
     if (model->labels_fa != NULL) {
         for (i = 0; i < model->n_classes; i++) {
@@ -402,6 +406,8 @@ static re_model *re_model_parse(const unsigned char *data,
     model->base_score = (double *)calloc(n_classes, sizeof(double));
     model->class_median = (double *)calloc(n_classes, sizeof(double));
     model->class_mean = (double *)calloc(n_classes, sizeof(double));
+    model->class_tip_low = (double *)calloc(n_classes, sizeof(double));
+    model->class_tip_high = (double *)calloc(n_classes, sizeof(double));
     model->labels_fa = (char **)calloc(n_classes, sizeof(char *));
     model->labels_en = (char **)calloc(n_classes, sizeof(char *));
     model->cats = (re_cat_feature *)calloc(n_cat, sizeof(re_cat_feature));
@@ -410,7 +416,8 @@ static re_model *re_model_parse(const unsigned char *data,
     if (model->num_impute == NULL || model->num_mean == NULL ||
         model->num_scale == NULL || model->bool_impute == NULL ||
         model->base_score == NULL || model->class_median == NULL ||
-        model->class_mean == NULL || model->labels_fa == NULL ||
+        model->class_mean == NULL || model->class_tip_low == NULL ||
+        model->class_tip_high == NULL || model->labels_fa == NULL ||
         model->labels_en == NULL || model->cats == NULL ||
         model->trees == NULL) {
         re_set_error(error, error_size, "Out of memory while allocating model arrays.");
@@ -482,7 +489,9 @@ static re_model *re_model_parse(const unsigned char *data,
 
     for (i = 0; i < n_classes; i++) {
         if (!re_read_f64(&reader, &model->class_median[i]) ||
-            !re_read_f64(&reader, &model->class_mean[i])) {
+            !re_read_f64(&reader, &model->class_mean[i]) ||
+            !re_read_f64(&reader, &model->class_tip_low[i]) ||
+            !re_read_f64(&reader, &model->class_tip_high[i])) {
             goto truncated;
         }
         model->labels_fa[i] = re_read_string(&reader, error, error_size);
@@ -1567,6 +1576,10 @@ int re_predict_full(const re_model *model,
     if (!re_sbuf_number(&json, probabilities[best])) goto json_failed;
     if (!re_sbuf_puts(&json, ",\"estimated_price\":")) goto json_failed;
     if (!re_sbuf_number(&json, estimated_price)) goto json_failed;
+    if (!re_sbuf_puts(&json, ",\"typical_low\":")) goto json_failed;
+    if (!re_sbuf_number(&json, model->class_tip_low[best])) goto json_failed;
+    if (!re_sbuf_puts(&json, ",\"typical_high\":")) goto json_failed;
+    if (!re_sbuf_number(&json, model->class_tip_high[best])) goto json_failed;
     if (!re_sbuf_puts(&json, ",\"currency\":\"IRT\"")) goto json_failed;
     if (!re_sbuf_printf(&json, ",\"lang\":\"%s\",\"format_version\":%u",
                         lang == RE_LANG_EN ? "en" : "fa",

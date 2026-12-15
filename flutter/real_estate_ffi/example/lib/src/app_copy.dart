@@ -120,6 +120,13 @@ class AppCopy {
   String get loadingTitle => pick('در حال خواندن مدل…', 'Loading the model…');
   String get calculatingTitle => pick('در حال محاسبه…', 'Calculating…');
   String get predictedRange => pick('بازه پیش‌بینی‌شده', 'Predicted range');
+  String get typicalBandTitle => pick('محدوده معمول', 'Typical range');
+  String get typicalBandHint => pick(
+    '۶۰٪ میانی آگهی‌های همین بازه',
+    'Middle 60% of listings in this bracket',
+  );
+  String get modelRange => pick('بازه مدل', 'Model range');
+  String get rangeProbability => pick('احتمال بازه', 'Range probability');
   String get confidence => pick('اطمینان', 'Confidence');
   String get estimatedPrice => pick('برآورد تقریبی', 'Estimated price');
   String get distribution => pick('توزیع احتمال', 'Probability distribution');
@@ -179,6 +186,27 @@ class AppCopy {
       return '${_number(value / 1e6, 0)} $million $toman';
     }
     return '${_number(value, 0)} $toman';
+  }
+
+  String formatRange(double low, double high) {
+    if (!low.isFinite || !high.isFinite || low <= 0 || high <= 0) {
+      return pick('نامشخص', 'n/a');
+    }
+    if (high >= 1e9) {
+      final a = _number(low / 1e9, 1);
+      final b = _number(high / 1e9, 1);
+      return fa
+          ? '$a تا $b $billion $toman'
+          : '$a–$b $billion $toman';
+    }
+    if (high >= 1e6) {
+      final a = _number(low / 1e6, 0);
+      final b = _number(high / 1e6, 0);
+      return fa
+          ? '$a تا $b $million $toman'
+          : '$a–$b $million $toman';
+    }
+    return '${_number(low, 0)}–${_number(high, 0)} $toman';
   }
 
   String formatPercent(double probability) {

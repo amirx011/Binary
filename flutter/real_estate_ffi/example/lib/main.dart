@@ -1054,6 +1054,10 @@ class _HomePageState extends State<HomePage> {
 
   Widget _result(AppCopy copy, re.RealEstatePrediction prediction) {
     final label = _fa ? prediction.labelFa : prediction.labelEn;
+    final hasTypical =
+        prediction.typicalLow.isFinite &&
+        prediction.typicalHigh.isFinite &&
+        prediction.typicalHigh > prediction.typicalLow;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1102,13 +1106,43 @@ class _HomePageState extends State<HomePage> {
                   color: p.onHero,
                 ),
               ),
-              const SizedBox(height: 16),
+              if (hasTypical) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.onHero.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Text(
+                    '${copy.typicalBandTitle}: '
+                    '${copy.formatRange(prediction.typicalLow, prediction.typicalHigh)}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.onHero.withValues(alpha: 0.86),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  copy.typicalBandHint,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: p.onHero.withValues(alpha: 0.55),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
               Wrap(
                 spacing: 30,
                 runSpacing: 12,
                 children: [
                   _metric(
-                    copy.confidence,
+                    copy.rangeProbability,
                     copy.formatPercent(prediction.probability),
                   ),
                   _metric(
@@ -1195,8 +1229,22 @@ class _HomePageState extends State<HomePage> {
     re.RealEstatePrediction prediction,
   ) async {
     final label = _fa ? prediction.labelFa : prediction.labelEn;
-    final buffer = StringBuffer()
-      ..writeln('${copy.predictedRange}: ${copy.localize(label)}')
+    final hasTypical =
+        prediction.typicalLow.isFinite &&
+        prediction.typicalHigh.isFinite &&
+        prediction.typicalHigh > prediction.typicalLow;
+    final buffer = StringBuffer();
+    if (hasTypical) {
+      buffer
+        ..writeln(
+          '${copy.typicalBandTitle}: '
+          '${copy.formatRange(prediction.typicalLow, prediction.typicalHigh)}',
+        )
+        ..writeln('${copy.modelRange}: ${copy.localize(label)}');
+    } else {
+      buffer.writeln('${copy.predictedRange}: ${copy.localize(label)}');
+    }
+    buffer
       ..writeln(
         '${copy.confidence}: ${copy.formatPercent(prediction.probability)}',
       )

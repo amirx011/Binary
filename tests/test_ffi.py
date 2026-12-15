@@ -50,7 +50,7 @@ def test_ffi_binary_header_matches_meta():
     from real_estate.config import BOOLEAN_FEATURES, CATEGORICAL_FEATURES, NUMERIC_FEATURES
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    assert meta["format_version"] == 3
+    assert meta["format_version"] == 4
     assert meta["n_features"] == len(FEATURE_COLUMNS)
     assert meta["n_numeric"] == len(NUMERIC_FEATURES)
     assert meta["n_bool"] == len(BOOLEAN_FEATURES)

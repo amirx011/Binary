@@ -379,6 +379,8 @@ def predict_listing(listing: pd.DataFrame, artifact: dict) -> dict:
         "label_en": labels_en[best],
         "probability": float(probabilities[best]),
         "estimated_price": estimated,
+        "typical_low": float(stats[best].get("tip_low", medians[best])),
+        "typical_high": float(stats[best].get("tip_high", medians[best])),
         "probabilities": probabilities,
     }
 
@@ -389,12 +391,24 @@ def print_result(result: dict, artifact: dict, lang: str = "fa") -> None:
     if lang == "en":
         print("\n=== Result ===")
         print(f"Price range:      {result['label_en']}")
+        if "typical_low" in result:
+            print(
+                "Typical range:    "
+                f"{format_toman_en(result['typical_low'])} to "
+                f"{format_toman_en(result['typical_high'])}"
+            )
         print(f"Range probability: {result['probability'] * 100:.1f}%")
         print(f"Estimated price:  {format_toman_en(result['estimated_price'])}")
         print("\nProbability distribution:")
     else:
         print("\n=== نتیجه ===")
         print(f"بازه قیمتی: {result['label_fa']}")
+        if "typical_low" in result:
+            print(
+                "محدوده معمول: "
+                f"{format_toman(result['typical_low'])} تا "
+                f"{format_toman(result['typical_high'])} تومان"
+            )
         print(f"احتمال این بازه: {result['probability'] * 100:.1f}%")
         print(f"برآورد تقریبی: {format_toman(result['estimated_price'])} تومان")
         print("\nتوزیع احتمال:")

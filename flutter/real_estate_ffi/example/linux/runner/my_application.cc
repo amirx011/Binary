@@ -22,7 +22,29 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
-  gtk_window_set_default_size(window, 1360, 880);
+
+  // Prefer a roomy window, but never larger than the monitor's work area:
+  // a 1360x880 default is taller than a 1366x768 laptop screen and the top
+  // of the window (language switch, logo) would sit off-screen.
+  int window_width = 1360;
+  int window_height = 880;
+  GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window));
+  GdkMonitor* monitor = gdk_display_get_primary_monitor(display);
+  if (monitor == nullptr) {
+    monitor = gdk_display_get_monitor(display, 0);
+  }
+  if (monitor != nullptr) {
+    GdkRectangle workarea;
+    gdk_monitor_get_workarea(monitor, &workarea);
+    if (workarea.width > 0 && workarea.width < window_width) {
+      window_width = workarea.width;
+    }
+    if (workarea.height > 0 && workarea.height < window_height) {
+      window_height = workarea.height;
+    }
+  }
+  gtk_window_set_default_size(window, window_width, window_height);
+  gtk_window_set_position(window, GTK_WIN_POS_CENTER);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and

@@ -40,6 +40,19 @@ def price_bin_edges(y, n_bins: int = 4) -> np.ndarray:
     return edges
 
 
+def _compact_pair(low: float, high: float, lang: str) -> str | None:
+    """یک واحد برای هر دو سر بازه تا برچسب کوتاه بماند: «2.9 تا 6.0 میلیارد»."""
+    for scale, fa_unit, en_unit in (
+        (1_000_000_000, "میلیارد", "B"),
+        (1_000_000, "میلیون", "M"),
+    ):
+        if low >= scale and high >= scale:
+            if lang == "en":
+                return f"{low / scale:.1f}–{high / scale:.1f}{en_unit} Toman"
+            return f"{low / scale:.1f} تا {high / scale:.1f} {fa_unit} تومان"
+    return None
+
+
 def price_range_labels(edges: np.ndarray, lang: str = "fa") -> list[str]:
     """برچسب فارسی/انگلیسی برای هر بازه قیمتی."""
     labels = []
@@ -50,7 +63,10 @@ def price_range_labels(edges: np.ndarray, lang: str = "fa") -> list[str]:
             elif np.isposinf(high):
                 labels.append(f"Over {format_toman_en(low)}")
             else:
-                labels.append(f"{format_toman_en(low)} to {format_toman_en(high)}")
+                labels.append(
+                    _compact_pair(low, high, "en")
+                    or f"{format_toman_en(low)} to {format_toman_en(high)}"
+                )
             continue
 
         if np.isneginf(low):
@@ -58,7 +74,10 @@ def price_range_labels(edges: np.ndarray, lang: str = "fa") -> list[str]:
         elif np.isposinf(high):
             labels.append(f"بیشتر از {format_toman(low)} تومان")
         else:
-            labels.append(f"{format_toman(low)} تا {format_toman(high)} تومان")
+            labels.append(
+                _compact_pair(low, high, "fa")
+                or f"{format_toman(low)} تا {format_toman(high)} تومان"
+            )
     return labels
 
 
@@ -68,7 +87,9 @@ def assign_bins(y, edges: np.ndarray) -> np.ndarray:
     return bins.astype("int64")
 
 
-def class_price_stats(y, class_ids, labels: list[str]) -> list[dict]:
+def class_price_stats(
+    y, class_ids, labels: list[str], tip_quantiles=(0.2, 0.8)
+) -> list[dict]:
     """میانه و میانگین قیمت واقعی هر کلاس برای نمایش و برآورد."""
     y = np.asarray(y, dtype="float64")
     class_ids = np.asarray(class_ids)
@@ -83,6 +104,12 @@ def class_price_stats(y, class_ids, labels: list[str]) -> list[dict]:
                 "count": int(mask.sum()),
                 "median": float(np.median(values)) if len(values) else float("nan"),
                 "mean": float(np.mean(values)) if len(values) else float("nan"),
+                "tip_low": float(np.quantile(values, tip_quantiles[0]))
+                if len(values)
+                else float("nan"),
+                "tip_high": float(np.quantile(values, tip_quantiles[1]))
+                if len(values)
+                else float("nan"),
             }
         )
     return stats

@@ -44,6 +44,8 @@ class RealEstatePrediction {
     required this.labelEn,
     required this.probability,
     required this.estimatedPrice,
+    required this.typicalLow,
+    required this.typicalHigh,
     required this.currency,
     required this.language,
     required this.ranges,
@@ -55,6 +57,12 @@ class RealEstatePrediction {
   final String labelEn;
   final double probability;
   final double estimatedPrice;
+
+  /// Central 60% band of listings inside the predicted range. Shorter than the
+  /// full class window and purely descriptive: the probability above still
+  /// refers to the whole class, not to this band.
+  final double typicalLow;
+  final double typicalHigh;
   final String currency;
   final String language;
   final List<PriceRange> ranges;
@@ -71,6 +79,8 @@ class RealEstatePrediction {
       probability: (json['probability'] as num).toDouble(),
       estimatedPrice:
           (json['estimated_price'] as num?)?.toDouble() ?? double.nan,
+      typicalLow: (json['typical_low'] as num?)?.toDouble() ?? double.nan,
+      typicalHigh: (json['typical_high'] as num?)?.toDouble() ?? double.nan,
       currency: json['currency'] as String? ?? 'IRT',
       language: json['lang'] as String? ?? 'fa',
       ranges: ranges,
