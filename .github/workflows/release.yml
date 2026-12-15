@@ -27,63 +27,22 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # لینوکس: dist/*-linux-x64.tar.gz
+  # هر دو بسته در یک job ساخته می‌شوند تا SDK فلاتر فقط یک‌بار دانلود شود
   # ---------------------------------------------------------------------------
-  linux:
-    name: Linux (tar.gz)
+  build:
+    name: Build packages
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - name: نصب وابستگی‌های سیستم برای Flutter Linux
+      - name: نصب وابستگی‌های سیستم (Flutter Linux)
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config \
             libgtk-3-dev libblkid-dev liblzma-dev
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-
-      - name: بازگرداندن مدل (models/ در gitignore است)
-        run: |
-          test -f flutter/real_estate_ffi/assets/classifier.bin \
-            || { echo "::error::assets/classifier.bin در ریپو نیست"; exit 1; }
-          mkdir -p models
-          cp flutter/real_estate_ffi/assets/classifier.bin models/classifier.bin
-
-      - name: ساخت بسته لینوکس
-        run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            export APP_VERSION="${GITHUB_REF_NAME#v}"
-          fi
-          bash packaging/linux/build.sh
-
-      - name: چک‌سام
-        run: |
-          cd dist
-          sha256sum *.tar.gz > SHA256SUMS-linux.txt
-          cat SHA256SUMS-linux.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-package
-          path: |
-            dist/*.tar.gz
-            dist/SHA256SUMS-linux.txt
-          if-no-files-found: error
-
-  # ---------------------------------------------------------------------------
-  # اندروید: dist/*-universal.apk
-  # ---------------------------------------------------------------------------
-  android:
-    name: Android (APK)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
         with:
@@ -94,11 +53,39 @@ jobs:
         with:
           packages: "platform-tools"
 
-      - uses: subosito/flutter-action@v2
+      # SDK فلاتر را دستی و با timeout می‌گیریم؛ اکشن subosito بدون timeout
+      # روی دانلود ۱.۵GB بی‌صدا گیر می‌کرد.
+      - name: کش SDK فلاتر
+        id: flutter_cache
+        uses: actions/cache@v4
         with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+          path: ~/flutter
+          key: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}
+
+      - name: دانلود SDK فلاتر
+        if: steps.flutter_cache.outputs.cache-hit != 'true'
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          URL="https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          echo "Downloading $URL"
+          curl -fL --retry 3 --retry-delay 5 --max-time 1200 \
+               --progress-bar -o /tmp/flutter.tar.xz "$URL"
+          ls -lh /tmp/flutter.tar.xz
+          tar -xf /tmp/flutter.tar.xz -C "$HOME"
+          rm -f /tmp/flutter.tar.xz
+          "$HOME/flutter/bin/flutter" --version
+
+      - name: افزودن فلاتر به PATH
+        run: |
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$HOME/flutter"
+
+      - name: نسخه فلاتر
+        timeout-minutes: 10
+        run: |
+          flutter --version
+          flutter precache --linux --android
 
       - name: بازگرداندن مدل (models/ در gitignore است)
         run: |
@@ -116,34 +103,56 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('flutter/real_estate_ffi/example/android/**/*.gradle*', 'flutter/real_estate_ffi/example/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: ساخت APK یونیورسال
+      - name: نسخه انتشار
+        id: ver
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            export APP_VERSION="${GITHUB_REF_NAME#v}"
+            VER="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          else
+            VER="$(date +%Y.%m.%d)"
           fi
-          bash packaging/android/build.sh
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "تگ: v$VER"
+
+      - name: ساخت بسته لینوکس
+        timeout-minutes: 20
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: bash packaging/linux/build.sh
+
+      - name: ساخت APK اندروید
+        timeout-minutes: 30
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.version }}
+        run: bash packaging/android/build.sh
 
       - name: چک‌سام
         run: |
           cd dist
-          sha256sum *.apk > SHA256SUMS-android.txt
-          cat SHA256SUMS-android.txt
+          sha256sum *.tar.gz *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: android-package
+          name: packages
           path: |
+            dist/*.tar.gz
             dist/*.apk
-            dist/SHA256SUMS-android.txt
+            dist/SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 7
 
   # ---------------------------------------------------------------------------
-  # انتشار: همه فایل‌ها را در یک Release می‌گذارد
+  # انتشار: فایل‌ها را در یک Release می‌گذارد
   # ---------------------------------------------------------------------------
   release:
     name: Publish Release
-    needs: [linux, android]
+    needs: [build]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: تعیین تگ
         id: tag
@@ -160,8 +169,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: packages
           path: artifacts
-          merge-multiple: true
 
       - name: فهرست فایل‌ها
         run: ls -lh artifacts
@@ -176,7 +185,7 @@ jobs:
           files: |
             artifacts/*.tar.gz
             artifacts/*.apk
-            artifacts/SHA256SUMS-*.txt
+            artifacts/SHA256SUMS.txt
           body: |
             ## بسته‌های نصبی
 
@@ -192,4 +201,4 @@ jobs:
             ./install.sh
             ```
 
-            چک‌سام‌ها در فایل‌های `SHA256SUMS-*.txt` هستند.
+            چک‌سام‌ها در `SHA256SUMS.txt` هستند.
