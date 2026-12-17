@@ -1,0 +1,403 @@
+name: Release
+
+# ساخت بسته‌های نصبی و انتشار خودکار در GitHub Releases
+#   git tag v1.0.0 && git push origin v1.0.0
+# یا اجرای دستی از تب Actions (workflow_dispatch)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "نسخه (مثال: 1.0.0) - خالی بگذار تا تاریخ امروز استفاده شود"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: "3.50.0"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # لینوکس + اندروید در یک job تا SDK فلاتر فقط یک‌بار دانلود شود
+  # ---------------------------------------------------------------------------
+  build:
+    name: Linux + Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: نصب وابستگی‌های سیستم (Flutter Linux)
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev libblkid-dev liblzma-dev
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: کش SDK فلاتر
+        id: flutter_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/flutter
+          key: flutter-linux-${{ env.FLUTTER_VERSION }}
+
+      - name: دانلود SDK فلاتر
+        if: steps.flutter_cache.outputs.cache-hit != 'true'
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          URL="https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          echo "Downloading $URL"
+          curl -fL --retry 3 --retry-delay 5 --max-time 1200 \
+               --progress-bar -o /tmp/flutter.tar.xz "$URL"
+          ls -lh /tmp/flutter.tar.xz
+          tar -xf /tmp/flutter.tar.xz -C "$HOME"
+          rm -f /tmp/flutter.tar.xz
+          "$HOME/flutter/bin/flutter" --version
+
+      - name: افزودن فلاتر به PATH
+        run: |
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$HOME/flutter"
+
+      - name: نسخه فلاتر
+        timeout-minutes: 10
+        run: |
+          flutter --version
+          flutter precache --linux --android
+
+      - name: بازگرداندن مدل (models/ در gitignore است)
+        run: |
+          test -f flutter/real_estate_ffi/assets/classifier.bin \
+            || { echo "::error::assets/classifier.bin در ریپو نیست"; exit 1; }
+          mkdir -p models
+          cp flutter/real_estate_ffi/assets/classifier.bin models/classifier.bin
+
+      - name: کش Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('flutter/real_estate_ffi/example/android/**/*.gradle*', 'flutter/real_estate_ffi/example/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: نسخه انتشار
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          else
+            VER="$(date +%Y.%m.%d)"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION=$VER" >> "$GITHUB_ENV"
+
+      - name: ساخت بسته لینوکس
+        timeout-minutes: 20
+        run: bash packaging/linux/build.sh
+
+      - name: ساخت APK اندروید
+        timeout-minutes: 30
+        run: bash packaging/android/build.sh
+
+      - name: چک‌سام
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.apk > SHA256SUMS-linux-android.txt
+          cat SHA256SUMS-linux-android.txt
+          ls -lh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux-android
+          path: |
+            dist/*.tar.gz
+            dist/*.apk
+            dist/SHA256SUMS-linux-android.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # ویندوز: zip پرتابل + نصب‌کننده Inno Setup (.exe)
+  # ---------------------------------------------------------------------------
+  windows:
+    name: Windows (zip + setup.exe)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: فعال‌سازی Developer Mode (لازم برای symlinkهای فلاتر)
+        shell: pwsh
+        run: |
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" `
+            /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
+
+      - name: کش SDK فلاتر
+        id: flutter_cache
+        uses: actions/cache@v4
+        with:
+          path: C:\flutter
+          key: flutter-windows-${{ env.FLUTTER_VERSION }}
+
+      - name: دانلود SDK فلاتر (Windows)
+        if: steps.flutter_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_$env:FLUTTER_VERSION-stable.zip"
+          Write-Host "Downloading $url"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\flutter.zip"
+          Write-Host ("Downloaded {0:N1} MB" -f ((Get-Item "$env:RUNNER_TEMP\flutter.zip").Length / 1MB))
+          Expand-Archive -Path "$env:RUNNER_TEMP\flutter.zip" -DestinationPath "C:\" -Force
+          Remove-Item "$env:RUNNER_TEMP\flutter.zip" -Force
+          & "C:\flutter\bin\flutter.bat" --version
+          if ($LASTEXITCODE -ne 0) { throw "flutter --version failed" }
+
+      - name: افزودن فلاتر به PATH
+        shell: pwsh
+        run: |
+          "C:\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          git config --global --add safe.directory C:/flutter
+
+      - name: بازگرداندن مدل (models/ در gitignore است)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "flutter\real_estate_ffi\assets\classifier.bin")) {
+            throw "assets/classifier.bin در ریپو نیست"
+          }
+          New-Item -ItemType Directory -Path models -Force | Out-Null
+          Copy-Item "flutter\real_estate_ffi\assets\classifier.bin" "models\classifier.bin" -Force
+
+      - name: نصب Inno Setup
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed" }
+
+      - name: تعیین نسخه
+        shell: pwsh
+        run: |
+          $ver = "${{ inputs.version }}"
+          if ($env:GITHUB_REF_TYPE -eq "tag") { $ver = $env:GITHUB_REF_NAME -replace '^v', '' }
+          if (-not $ver) { $ver = Get-Date -Format "yyyy.MM.dd" }
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "version=$ver"
+
+      - name: ساخت بسته ویندوز
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          ./packaging/windows/build.ps1
+          if ($LASTEXITCODE -ne 0) { throw "windows build failed" }
+
+      - name: چک‌سام
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist\* | Where-Object { $_.Extension -in ".zip", ".exe" }
+          $lines = $files | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          }
+          $lines | Set-Content dist\SHA256SUMS-windows.txt -Encoding ascii
+          $lines
+          Get-ChildItem dist | Format-Table Name, @{n="MB";e={[math]::Round($_.Length/1MB,1)}}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/SHA256SUMS-windows.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # iOS: IPA بدون امضا (برای نصب باید با Apple ID / ابزار sideload امضا شود)
+  # ---------------------------------------------------------------------------
+  ios:
+    name: iOS (unsigned ipa)
+    # arm64 runnerها روی پلن رایگان ظرفیت کمی دارند؛ Intel پایدارتر است.
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: کش SDK فلاتر
+        id: flutter_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/flutter
+          key: flutter-macos-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}
+
+      - name: دانلود SDK فلاتر (macOS)
+        if: steps.flutter_cache.outputs.cache-hit != 'true'
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            FILE="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+          else
+            FILE="flutter_macos_${FLUTTER_VERSION}-stable.zip"
+          fi
+          URL="https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/${FILE}"
+          echo "Downloading $URL"
+          curl -fL --retry 3 --retry-delay 5 --max-time 1200 \
+               --progress-bar -o /tmp/flutter.zip "$URL"
+          ls -lh /tmp/flutter.zip
+          unzip -q /tmp/flutter.zip -d "$HOME"
+          rm -f /tmp/flutter.zip
+          "$HOME/flutter/bin/flutter" --version
+
+      - name: افزودن فلاتر به PATH
+        run: |
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$HOME/flutter"
+
+      - name: نسخه فلاتر
+        timeout-minutes: 10
+        run: |
+          flutter --version
+          flutter precache --ios
+
+      - name: بازگرداندن مدل (models/ در gitignore است)
+        run: |
+          test -f flutter/real_estate_ffi/assets/classifier.bin \
+            || { echo "::error::assets/classifier.bin در ریپو نیست"; exit 1; }
+          mkdir -p models
+          cp flutter/real_estate_ffi/assets/classifier.bin models/classifier.bin
+
+      - name: ساخت اپ iOS بدون امضا و بسته‌بندی IPA
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          source packaging/common.sh
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            APP_VERSION="${{ inputs.version }}"
+          else
+            APP_VERSION="$(date +%Y.%m.%d)"
+          fi
+          export APP_VERSION
+          sync_plugin_assets
+          prepare_flutter
+          (cd "$EXAMPLE_DIR" && flutter build ios --release --no-codesign --build-name "$APP_VERSION")
+          APP="$EXAMPLE_DIR/build/ios/iphoneos/Runner.app"
+          [ -d "$APP" ] || die "خروجی iOS پیدا نشد: $APP"
+          mkdir -p "$DIST_DIR" /tmp/ipa
+          rm -rf /tmp/ipa/Payload
+          mkdir -p /tmp/ipa/Payload
+          cp -R "$APP" /tmp/ipa/Payload/
+          TARGET="$DIST_DIR/$APP_SLUG-$APP_VERSION-unsigned.ipa"
+          rm -f "$TARGET"
+          (cd /tmp/ipa && zip -qry "$TARGET" Payload)
+          ls -lh "$TARGET"
+
+      - name: چک‌سام
+        run: |
+          cd dist
+          sha256sum *.ipa > SHA256SUMS-ios.txt
+          cat SHA256SUMS-ios.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-ios
+          path: |
+            dist/*.ipa
+            dist/SHA256SUMS-ios.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # انتشار: همه فایل‌ها را در یک Release می‌گذارد
+  # ---------------------------------------------------------------------------
+  release:
+    name: Publish Release
+    needs: [build, windows, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: تعیین تگ
+        id: tag
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            VER="${{ inputs.version }}"
+            [[ -n "$VER" ]] || VER="$(date +%Y.%m.%d)"
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: فهرست فایل‌ها
+        run: ls -lh artifacts
+
+      - name: ساخت Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "Real Estate Valuator v${{ steps.tag.outputs.version }}"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.apk
+            artifacts/*.zip
+            artifacts/*.exe
+            artifacts/*.ipa
+            artifacts/SHA256SUMS-*.txt
+          body: |
+            ## بسته‌های نصبی
+
+            | پلتفرم | فایل |
+            |---|---|
+            | اندروید | `real-estate-valuator-${{ steps.tag.outputs.version }}-universal.apk` |
+            | ویندوز (نصب‌کننده) | `PropertyValuer-${{ steps.tag.outputs.version }}-setup.exe` |
+            | ویندوز (پرتابل) | `real-estate-valuator-${{ steps.tag.outputs.version }}-windows-x64.zip` |
+            | لینوکس x64 | `real-estate-valuator-${{ steps.tag.outputs.version }}-linux-x64.tar.gz` |
+            | iOS (بدون امضا) | `real-estate-valuator-${{ steps.tag.outputs.version }}-unsigned.ipa` |
+
+            **نصب لینوکس**
+            ```bash
+            tar -xzf real-estate-valuator-*-linux-x64.tar.gz
+            cd real-estate-valuator-*-linux-x64
+            ./install.sh
+            ```
+
+            **نصب iOS:** IPA بدون امضاست. برای نصب روی دستگاه باید با Apple ID شخصی
+            (مثلاً Sideloadly یا AltStore) یا حساب Apple Developer امضا شود.
+
+            چک‌سام‌ها در `SHA256SUMS-*.txt` هستند.
